@@ -42,3 +42,5 @@ dist/
 # .env.local
 # .env.production
 # .env.test
+
+ai-agent/module-02/.module02

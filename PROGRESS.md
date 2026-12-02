@@ -2,10 +2,9 @@
 
 ## Completed ✅
 
-- [x] AWS
-- [x] Amazon
+- [x] None
 
 ## Pending 🏗️
 
-- [ ] Amazon
-- [ ] AWS
+- [ ] S3 Bucket
+- [ ] Knowledge Base

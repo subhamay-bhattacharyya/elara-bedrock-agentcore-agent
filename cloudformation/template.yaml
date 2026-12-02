@@ -1,6 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 
-Description: 'Root CloudFormation template that invokes a nested S3 bucket stack'
+Description: |
+  Root CloudFormation template for the agent-core stack. Creates:
+  - ECR repository 
+  - Knowledge Base S3 bucket 
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -10,14 +13,11 @@ Metadata:
         Parameters:
           - NestedStacksS3BucketName
       - Label:
-          default: "Common Bucket Configuration"
+          default: "S3 Bucket Configuration"
         Parameters:
           - ProjectName
-          - Environment
-      - Label:
-          default: "Bucket Configuration"
-        Parameters:
           - BucketBaseName
+          - Environment
       - Label:
           default: "Encryption Configuration"
         Parameters:
@@ -36,12 +36,12 @@ Metadata:
         default: "Bucket Base Name"
       Environment:
         default: "Environment"
-      CiSuffix:
-        default: "CI Suffix"
       KmsKey:
         default: "KMS Key (ARN / Alias)"
       EnableBucketKey:
         default: "Enable S3 Bucket Key"
+      CiSuffix:
+        default: "CI Suffix"
 
 Parameters:
   NestedStacksS3BucketName:
@@ -55,7 +55,7 @@ Parameters:
 
   ProjectName:
     Type: String
-    Default: "ztc-etl"
+    Default: "elara"
     Description: "Project name to use as a bucket prefix"
     MinLength: 1
     MaxLength: 20
@@ -64,7 +64,7 @@ Parameters:
 
   BucketBaseName:
     Type: String
-    Default: "csv-raw-data"
+    Default: "knowledge-base"
     MinLength: 1
     MaxLength: 20
     AllowedPattern: "^[a-z0-9.-]+$"
@@ -73,7 +73,7 @@ Parameters:
 
   KmsKey:
     Type: String
-    Default: ""
+    Default: "SB-KMS"
     AllowedPattern: "^(alias/[a-zA-Z0-9_-]+|arn:aws:kms:[a-z0-9-]+:[0-9]+:key/[a-zA-Z0-9-]+|[a-zA-Z0-9_-]+)?$"
     ConstraintDescription: "KMS Key can be a key name (e.g., my-key, auto-converted to alias/my-key), a KMS key alias (e.g., alias/my-key), or a full KMS key ARN (e.g., arn:aws:kms:region:account:key/key-id), or leave empty for no KMS encryption"
     Description: "Optional KMS Key for S3 bucket encryption. Accepts: key name (my-key), alias (alias/my-key), or ARN (arn:aws:kms:region:account:key/key-id). Plain key names are auto-converted to aliases."
@@ -89,6 +89,10 @@ Parameters:
   Environment:
     Type: String
     Default: devl
+    AllowedValues:
+      - devl
+      - prod
+      - test
     Description: "Deployment environment for the S3 bucket"
 
   CiSuffix:
@@ -97,7 +101,9 @@ Parameters:
     Description: "Optional CI suffix to append to the bucket name"
 
 Resources:
-  S3BucketNestedStack:
+
+  ## ECR Repository Nested Stack
+  ECRRepository:
     Type: AWS::CloudFormation::Stack
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
@@ -109,13 +115,39 @@ Resources:
           - "IAM principal must have s3:GetObject permission on the template S3 bucket"
           - "CloudFormation service must have permission to assume the required IAM role for S3 and KMS operations"
     Properties:
-      TemplateURL: !Sub https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-s3-bucket/template.yaml
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-ecr-repository/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        RepositoryBaseName: "agent-core"
+        KmsKeyArn: !Sub "alias/${KmsKey}"
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: ManagedBy
+          Value: RootStack
+        - Key: NestedStackPurpose
+          Value: ECRRepository
+
+  ## Bedrock Knowledge Base S3 Bucket
+  S3Bucket:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested S3 bucket CloudFormation template to create a versioned, encrypted S3 bucket with public access blocking and optional logging/website configuration"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to assume the required IAM role for S3 and KMS operations"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-s3-bucket/template.yaml"
       Parameters:
         ProjectName: !Ref ProjectName
         BucketBaseName: !Ref BucketBaseName
         KmsKey: !Ref KmsKey
         EnableBucketKey: !Ref EnableBucketKey
         Environment: !Ref Environment
+        WebsiteConfiguration: "true"
         CiSuffix: !Ref CiSuffix
       Tags:
         - Key: ManagedBy
@@ -126,12 +158,37 @@ Resources:
 Outputs:
   NestedStackId:
     Description: "ID of the nested stack"
-    Value: !Ref S3BucketNestedStack
+    Value: !Ref S3Bucket
+    Export:
+      Name: !Sub "${AWS::StackName}-NestedStackId"
 
   S3BucketName:
     Description: "Name of the S3 bucket created by the nested stack"
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketName
+    Value: !GetAtt S3Bucket.Outputs.S3BucketName
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketName"
 
   S3BucketArn:
     Description: "ARN of the S3 bucket created by the nested stack"
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketArn
+    Value: !GetAtt S3Bucket.Outputs.S3BucketArn
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketArn"
+
+  ECRRepositoryName:
+    Description: "Name of the ECR repository created by the nested stack"
+    Value: !GetAtt ECRRepository.Outputs.RepositoryName
+
+  ECRRepositoryNameArn:
+    Description: "Name of the ECR repository created by the nested stack"
+    Value: !GetAtt ECRRepository.Outputs.RepositoryArn
+
+  ECRRepositoryUri:
+    Description: "URI of the ECR repository created by the nested stack"
+    Value: !GetAtt ECRRepository.Outputs.RepositoryUri
+
+
+  NestedStackOutputs:
+    Description: "All outputs from the nested stack"
+    Value: !Sub |
+      BucketName: ${S3Bucket.Outputs.S3BucketName}
+      BucketArn: ${S3Bucket.Outputs.S3BucketArn}
