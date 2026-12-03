@@ -2,5 +2,6 @@
   "Environment": "devl",
   "KmsKey": "SB-KMS",
   "ProjectName": "elara",
+  "LLMModelId": "us.anthropic.claude-sonnet-4-6",
   "CiSuffix": ""
 }

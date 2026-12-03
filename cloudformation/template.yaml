@@ -2,8 +2,9 @@ AWSTemplateFormatVersion: '2010-09-09'
 
 Description: |
   Root CloudFormation template for the agent-core stack. Creates:
-  - ECR repository 
-  - Knowledge Base S3 bucket 
+  - ECR repository
+  - Knowledge Base S3 bucket
+  - AWS Secrets Manager secret (via nested stack)
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -100,6 +101,11 @@ Parameters:
     Default: ""
     Description: "Optional CI suffix to append to the bucket name"
 
+  LLMModelId:
+    Type: String
+    Default: "us.anthropic.claude-sonnet-4-6"
+    Description: "Bedrock model ID for the LLM used by the agent"
+
 Resources:
 
   ## ECR Repository Nested Stack
@@ -155,6 +161,70 @@ Resources:
         - Key: NestedStackPurpose
           Value: S3BucketCreation
 
+
+  ## Bedrock AgentCore IAM Role Nested Stack
+  AgentCoreIAMRole:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested IAM roles CloudFormation template to create the execution role used by the Bedrock AgentCore agent"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create IAM roles and managed policies"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-iam-roles-policies/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        RoleName: "bedrock-agentcore"
+        Environment: !Ref Environment
+        AssumeRolePrincipal: "bedrock-agentcore.amazonaws.com"
+        EnableBedrockAgentCorePolicy: "true"
+        EnableSecretsManagerPolicy: "true"
+        SecretsManagerArn: !GetAtt SecretsManagerSecret.Outputs.SecretArn
+        RoleDescription: "Execution role for the Elara Bedrock AgentCore agent (Bedrock, AgentCore, CloudWatch Logs and ECR read access)"
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: ManagedBy
+          Value: RootStack
+        - Key: NestedStackPurpose
+          Value: BedrockAgentCoreIAMRole
+
+  ## Secrets Manager Secret Nested Stack
+  SecretsManagerSecret:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested Secrets Manager CloudFormation template to create an application secret encrypted with the optional KMS key"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create Secrets Manager secrets and use the KMS key"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-secrets-manager/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Environment: !Ref Environment
+        KmsKey: !Ref KmsKey
+        SecretBaseName: "app-secret"
+        GeneratePassword: "false"
+        SecretString: !Sub >-
+          {"ECRRepositoryUri": "${ECRRepository.Outputs.RepositoryUri}",
+          "AgentCoreRoleArn": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${ProjectName}-app-secret-${Environment}-${AWS::Region}-*",
+          "Region": "${AWS::Region}",
+          "ModelId": "${LLMModelId}"
+          }
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: ManagedBy
+          Value: RootStack
+        - Key: NestedStackPurpose
+          Value: SecretsManagerSecret
+
 Outputs:
   NestedStackId:
     Description: "ID of the nested stack"
@@ -186,6 +256,13 @@ Outputs:
     Description: "URI of the ECR repository created by the nested stack"
     Value: !GetAtt ECRRepository.Outputs.RepositoryUri
 
+  SecretArn:
+    Description: "ARN of the Secrets Manager secret created by the nested stack"
+    Value: !GetAtt SecretsManagerSecret.Outputs.SecretArn
+
+  AgentCoreRoleArn:
+    Description: "ARN of the IAM role for the Bedrock AgentCore agent"
+    Value: !GetAtt AgentCoreIAMRole.Outputs.RoleArn
 
   NestedStackOutputs:
     Description: "All outputs from the nested stack"

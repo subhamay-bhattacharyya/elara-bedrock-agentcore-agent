@@ -1,5 +1,5 @@
 environments:
-  ci: AWS-CFN-TEMPLATES
-  devl: AWS-CFN-TEMPLATES
+  ci: AWS-SCS-C03-AI-ML
+  devl: AWS-SCS-C03-AI-ML
 regions:
   - us-east-1
